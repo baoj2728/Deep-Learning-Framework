@@ -1,0 +1,133 @@
+kernel,config,use_fma,causal,N,latency_ms,is_default
+forward,br=16 bc=32 thr=128,,False,1024,2.873149999686575,False
+forward,br=32 bc=32 thr=128,,False,1024,2.3649500003557478,True
+forward,br=32 bc=32 thr=256,,False,1024,2.3725999999442138,False
+forward,br=32 bc=64 thr=128,,False,1024,2.9663000000255124,False
+forward,br=64 bc=32 thr=128,,False,1024,2.4084000001494132,False
+forward,br=64 bc=32 thr=256,,False,1024,2.1254000002954854,False
+backward,br=32 bc=32 tm=4 tn=4 thr=128,False,False,1024,4.8907499999586435,True
+backward,br=32 bc=32 tm=4 tn=4 thr=128,True,False,1024,4.561700000067503,False
+backward,br=16 bc=32 tm=4 tn=4 thr=128,False,False,1024,5.005149999760761,False
+backward,br=16 bc=32 tm=4 tn=4 thr=128,True,False,1024,4.975750000539847,False
+backward,br=32 bc=32 tm=2 tn=4 thr=128,False,False,1024,5.730600000333652,False
+backward,br=32 bc=32 tm=2 tn=4 thr=128,True,False,1024,6.0687999998663145,False
+backward,br=32 bc=32 tm=4 tn=2 thr=128,False,False,1024,5.823999999847729,False
+backward,br=32 bc=32 tm=4 tn=2 thr=128,True,False,1024,5.619649999971443,False
+backward,br=32 bc=32 tm=8 tn=4 thr=128,False,False,1024,5.257049999727315,False
+backward,br=32 bc=32 tm=8 tn=4 thr=128,True,False,1024,5.218849999891972,False
+backward,br=32 bc=32 tm=4 tn=8 thr=128,False,False,1024,5.796050000299147,False
+backward,br=32 bc=32 tm=4 tn=8 thr=128,True,False,1024,5.734600000323553,False
+backward,br=32 bc=32 tm=4 tn=4 thr=64,False,False,1024,5.790499999875465,False
+backward,br=32 bc=32 tm=4 tn=4 thr=64,True,False,1024,4.962750000231608,False
+backward,br=32 bc=32 tm=4 tn=4 thr=256,False,False,1024,4.244649999691319,False
+backward,br=32 bc=32 tm=4 tn=4 thr=256,True,False,1024,4.371100000298611,False
+forward,br=16 bc=32 thr=128,,True,1024,1.7732999999680032,False
+forward,br=32 bc=32 thr=128,,True,1024,1.4209000000846572,True
+forward,br=32 bc=32 thr=256,,True,1024,1.4338999999381485,False
+forward,br=32 bc=64 thr=128,,True,1024,1.7216000001099019,False
+forward,br=64 bc=32 thr=128,,True,1024,1.4861500003462425,False
+forward,br=64 bc=32 thr=256,,True,1024,1.3488000004144851,False
+backward,br=32 bc=32 tm=4 tn=4 thr=128,False,True,1024,2.601800000320509,True
+backward,br=32 bc=32 tm=4 tn=4 thr=128,True,True,1024,2.3426999996445375,False
+backward,br=16 bc=32 tm=4 tn=4 thr=128,False,True,1024,2.5869500004773727,False
+backward,br=16 bc=32 tm=4 tn=4 thr=128,True,True,1024,2.6694500002122368,False
+backward,br=32 bc=32 tm=2 tn=4 thr=128,False,True,1024,3.1349999999292777,False
+backward,br=32 bc=32 tm=2 tn=4 thr=128,True,True,1024,3.1464000003325054,False
+backward,br=32 bc=32 tm=4 tn=2 thr=128,False,True,1024,3.0635500002063054,False
+backward,br=32 bc=32 tm=4 tn=2 thr=128,True,True,1024,3.156100000069273,False
+backward,br=32 bc=32 tm=8 tn=4 thr=128,False,True,1024,2.98320000001695,False
+backward,br=32 bc=32 tm=8 tn=4 thr=128,True,True,1024,2.889949999826058,False
+backward,br=32 bc=32 tm=4 tn=8 thr=128,False,True,1024,2.9804499999954714,False
+backward,br=32 bc=32 tm=4 tn=8 thr=128,True,True,1024,2.96269999944343,False
+backward,br=32 bc=32 tm=4 tn=4 thr=64,False,True,1024,3.14650000018446,False
+backward,br=32 bc=32 tm=4 tn=4 thr=64,True,True,1024,2.829700000347657,False
+backward,br=32 bc=32 tm=4 tn=4 thr=256,False,True,1024,2.4281999999402615,False
+backward,br=32 bc=32 tm=4 tn=4 thr=256,True,True,1024,2.658549999978277,False
+forward,br=16 bc=32 thr=128,,False,4096,49.613249999765685,False
+forward,br=32 bc=32 thr=128,,False,4096,36.34039999997185,True
+forward,br=32 bc=32 thr=256,,False,4096,33.83835000022373,False
+forward,br=32 bc=64 thr=128,,False,4096,39.92629999993369,False
+forward,br=64 bc=32 thr=128,,False,4096,30.45285000007425,False
+forward,br=64 bc=32 thr=256,,False,4096,28.110499999911553,False
+backward,br=32 bc=32 tm=4 tn=4 thr=128,False,False,4096,67.56025000004229,True
+backward,br=32 bc=32 tm=4 tn=4 thr=128,True,False,4096,60.63749999975698,False
+backward,br=16 bc=32 tm=4 tn=4 thr=128,False,False,4096,63.55274999941685,False
+backward,br=16 bc=32 tm=4 tn=4 thr=128,True,False,4096,65.1026999998976,False
+backward,br=32 bc=32 tm=2 tn=4 thr=128,False,False,4096,79.68904999961524,False
+backward,br=32 bc=32 tm=2 tn=4 thr=128,True,False,4096,79.05404999974053,False
+backward,br=32 bc=32 tm=4 tn=2 thr=128,False,False,4096,77.73984999994354,False
+backward,br=32 bc=32 tm=4 tn=2 thr=128,True,False,4096,76.8486000001758,False
+backward,br=32 bc=32 tm=8 tn=4 thr=128,False,False,4096,68.38035000055243,False
+backward,br=32 bc=32 tm=8 tn=4 thr=128,True,False,4096,68.38750000042637,False
+backward,br=32 bc=32 tm=4 tn=8 thr=128,False,False,4096,75.08730000017749,False
+backward,br=32 bc=32 tm=4 tn=8 thr=128,True,False,4096,74.0095500004827,False
+backward,br=32 bc=32 tm=4 tn=4 thr=64,False,False,4096,78.93550000017058,False
+backward,br=32 bc=32 tm=4 tn=4 thr=64,True,False,4096,68.03845000013098,False
+backward,br=32 bc=32 tm=4 tn=4 thr=256,False,False,4096,55.66049999970346,False
+backward,br=32 bc=32 tm=4 tn=4 thr=256,True,False,4096,61.14300000035655,False
+forward,br=16 bc=32 thr=128,,True,4096,21.461849999923288,False
+forward,br=32 bc=32 thr=128,,True,4096,16.414549999808514,True
+forward,br=32 bc=32 thr=256,,True,4096,17.1232500001679,False
+forward,br=32 bc=64 thr=128,,True,4096,20.350750000034168,False
+forward,br=64 bc=32 thr=128,,True,4096,16.377100000227074,False
+forward,br=64 bc=32 thr=256,,True,4096,14.874599999984639,False
+backward,br=32 bc=32 tm=4 tn=4 thr=128,False,True,4096,34.17780000017956,True
+backward,br=32 bc=32 tm=4 tn=4 thr=128,True,True,4096,29.338250000364496,False
+backward,br=16 bc=32 tm=4 tn=4 thr=128,False,True,4096,31.74449999960416,False
+backward,br=16 bc=32 tm=4 tn=4 thr=128,True,True,4096,33.3109000002878,False
+backward,br=32 bc=32 tm=2 tn=4 thr=128,False,True,4096,40.14535000032993,False
+backward,br=32 bc=32 tm=2 tn=4 thr=128,True,True,4096,41.03789999999208,False
+backward,br=32 bc=32 tm=4 tn=2 thr=128,False,True,4096,39.63905000000523,False
+backward,br=32 bc=32 tm=4 tn=2 thr=128,True,True,4096,39.008449999982986,False
+backward,br=32 bc=32 tm=8 tn=4 thr=128,False,True,4096,35.4259999999158,False
+backward,br=32 bc=32 tm=8 tn=4 thr=128,True,True,4096,34.89575000003242,False
+backward,br=32 bc=32 tm=4 tn=8 thr=128,False,True,4096,38.10139999995954,False
+backward,br=32 bc=32 tm=4 tn=8 thr=128,True,True,4096,38.78184999985024,False
+backward,br=32 bc=32 tm=4 tn=4 thr=64,False,True,4096,41.73540000010689,False
+backward,br=32 bc=32 tm=4 tn=4 thr=64,True,True,4096,35.88165000019217,False
+backward,br=32 bc=32 tm=4 tn=4 thr=256,False,True,4096,28.17689999983486,False
+backward,br=32 bc=32 tm=4 tn=4 thr=256,True,True,4096,31.09340000037264,False
+forward,br=16 bc=32 thr=128,,False,8192,164.08885000009832,False
+forward,br=32 bc=32 thr=128,,False,8192,123.87754999963363,True
+forward,br=32 bc=32 thr=256,,False,8192,130.27465000004668,False
+forward,br=32 bc=64 thr=128,,False,8192,158.2517500000904,False
+forward,br=64 bc=32 thr=128,,False,8192,119.80550000043877,False
+forward,br=64 bc=32 thr=256,,False,8192,110.89050000009593,False
+backward,br=32 bc=32 tm=4 tn=4 thr=128,False,False,8192,263.22704999984126,True
+backward,br=32 bc=32 tm=4 tn=4 thr=128,True,False,8192,241.77050000025702,False
+backward,br=16 bc=32 tm=4 tn=4 thr=128,False,False,8192,246.48575000037454,False
+backward,br=16 bc=32 tm=4 tn=4 thr=128,True,False,8192,257.3838500002239,False
+backward,br=32 bc=32 tm=2 tn=4 thr=128,False,False,8192,314.7401999995054,False
+backward,br=32 bc=32 tm=2 tn=4 thr=128,True,False,8192,313.91785000005257,False
+backward,br=32 bc=32 tm=4 tn=2 thr=128,False,False,8192,306.77515000070343,False
+backward,br=32 bc=32 tm=4 tn=2 thr=128,True,False,8192,307.6539500002582,False
+backward,br=32 bc=32 tm=8 tn=4 thr=128,False,False,8192,268.3596500000931,False
+backward,br=32 bc=32 tm=8 tn=4 thr=128,True,False,8192,269.4584000000759,False
+backward,br=32 bc=32 tm=4 tn=8 thr=128,False,False,8192,294.14520000000266,False
+backward,br=32 bc=32 tm=4 tn=8 thr=128,True,False,8192,290.3174000002764,False
+backward,br=32 bc=32 tm=4 tn=4 thr=64,False,False,8192,310.763450000195,False
+backward,br=32 bc=32 tm=4 tn=4 thr=64,True,False,8192,269.3576000001485,False
+backward,br=32 bc=32 tm=4 tn=4 thr=256,False,False,8192,218.22894999968412,False
+backward,br=32 bc=32 tm=4 tn=4 thr=256,True,False,8192,240.96145000021352,False
+forward,br=16 bc=32 thr=128,,True,8192,81.57635000043229,False
+forward,br=32 bc=32 thr=128,,True,8192,63.09359999931985,True
+forward,br=32 bc=32 thr=256,,True,8192,65.99065000000337,False
+forward,br=32 bc=64 thr=128,,True,8192,78.43480000019554,False
+forward,br=64 bc=32 thr=128,,True,8192,61.65274999966641,False
+forward,br=64 bc=32 thr=256,,True,8192,57.083500000317144,False
+backward,br=32 bc=32 tm=4 tn=4 thr=128,False,True,8192,133.5356999998112,True
+backward,br=32 bc=32 tm=4 tn=4 thr=128,True,True,8192,115.84605000007286,False
+backward,br=16 bc=32 tm=4 tn=4 thr=128,False,True,8192,123.35774999974092,False
+backward,br=16 bc=32 tm=4 tn=4 thr=128,True,True,8192,128.92399999964255,False
+backward,br=32 bc=32 tm=2 tn=4 thr=128,False,True,8192,158.0862500004514,False
+backward,br=32 bc=32 tm=2 tn=4 thr=128,True,True,8192,158.05904999979248,False
+backward,br=32 bc=32 tm=4 tn=2 thr=128,False,True,8192,154.4968999996854,False
+backward,br=32 bc=32 tm=4 tn=2 thr=128,True,True,8192,154.01664999990317,False
+backward,br=32 bc=32 tm=8 tn=4 thr=128,False,True,8192,139.02870000038092,False
+backward,br=32 bc=32 tm=8 tn=4 thr=128,True,True,8192,137.70599999998012,False
+backward,br=32 bc=32 tm=4 tn=8 thr=128,False,True,8192,149.7459499996694,False
+backward,br=32 bc=32 tm=4 tn=8 thr=128,True,True,8192,148.45640000021376,False
+backward,br=32 bc=32 tm=4 tn=4 thr=64,False,True,8192,157.97144999987722,False
+backward,br=32 bc=32 tm=4 tn=4 thr=64,True,True,8192,137.95270000036908,False
+backward,br=32 bc=32 tm=4 tn=4 thr=256,False,True,8192,110.26665000008506,False
+backward,br=32 bc=32 tm=4 tn=4 thr=256,True,True,8192,121.39969999998357,False
