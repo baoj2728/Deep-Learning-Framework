@@ -1,0 +1,7 @@
+method,mode,causal,B,H,D,max_n,first_oom_n,peak_mem_mb_at_max,mem_cap_mb,max_n_executed,call_s_at_max_executed,note,check
+flash_op,fwd,False,4,4,64,447040,447104,7012.28515625,7013.0,32768,2.0649273000017274,memory-limited at N=447040; kernels not run above N=32768 (predicted call > 5 s),no-op peak matches real peak at N=32768 (514.0 vs 514.0 MB)
+flash_op,fwd+bwd,False,4,4,64,223104,223168,7012.8515625,7013.0,16384,1.821734800003469,memory-limited at N=223104; kernels not run above N=16384 (predicted call > 5 s),no-op peak matches real peak at N=16384 (515.0 vs 515.0 MB)
+flash_kernel,fwd,False,4,4,64,447040,447104,7012.28515625,7013.0,32768,2.405622099991888,memory-limited at N=447040; kernels not run above N=32768 (predicted call > 5 s),no-op peak matches real peak at N=32768 (514.0 vs 514.0 MB)
+flash_kernel,fwd+bwd,False,4,4,64,223488,223552,7011.28125,7013.0,16384,1.627742600016063,memory-limited at N=223488; kernels not run above N=16384 (predicted call > 5 s),no-op peak matches real peak at N=16384 (514.0 vs 514.0 MB)
+mha,fwd,False,4,4,64,768,832,6996.0,7013.0,768,0.6251392000121996,memory-limited; kernels run at every length tried,
+mha,fwd+bwd,False,4,4,64,448,512,6566.0546875,7013.0,448,0.7715522999933455,memory-limited; kernels run at every length tried,
