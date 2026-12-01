@@ -680,7 +680,8 @@ __global__ void FlashAttentionForwardKernel_MatMul(
   constexpr int ROWS_PER_WARP = FBR / FNUM_WARPS;
 
   // Divide each warp into sections for threads to process
-  constexpr int LANES_PER_ROW = 8;
+  constexpr int LANES_PER_ROW = 16;
+  static_assert(FBC % LANES_PER_ROW == 0);
   constexpr int LANES_PER_COL = WARP_SIZE / LANES_PER_ROW;
   constexpr int ROWS_PER_THREAD =
       (ROWS_PER_WARP + LANES_PER_COL - 1) / LANES_PER_COL;
@@ -714,8 +715,10 @@ __global__ void FlashAttentionForwardKernel_MatMul(
   const int col_base = col_group * COLS_PER_THREAD;
 
   // Shared-memory tiles for Q, transposed K, and V
-  __shared__ scalar_t Q_shared[FBR][D_CONST];
-  __shared__ scalar_t K_shared[D_CONST][FBC];
+  constexpr int Q_STRIDE = D_CONST + 1;
+  __shared__ scalar_t Q_shared[FBR][Q_STRIDE];
+  constexpr int K_STRIDE = FBC + (FBC <= 32 ? 1 : 0);
+  __shared__ scalar_t K_shared[D_CONST][K_STRIDE];
   __shared__ scalar_t V_shared[FBC][D_CONST];
 
   // Per-thread running softmax maximum and denominator
@@ -728,18 +731,18 @@ __global__ void FlashAttentionForwardKernel_MatMul(
   // Per-thread attention probabilities for the current K/V tile
   float p_reg[ROWS_PER_THREAD][COLS_PER_THREAD];
 
-  // Load Q into shared memory
-  for (size_t idx = tid;
-       idx < (size_t)FBR * D_CONST;
-       idx += FTHREADS) {
+  // Scale attention scores by 1/sqrt(D)
+  const float scale = rsqrtf((float)D);
 
+  // Load Q into shared memory
+  for (size_t idx = tid; idx < (size_t)FBR * D_CONST; idx += FTHREADS) {
     const int r = idx / D_CONST;
     const int d = idx % D_CONST;
 
     const size_t query_row = q_start + r;
 
     if (query_row < N && d < D) {
-      Q_shared[r][d] = q[base + query_row * D + d];
+      Q_shared[r][d] = q[base + query_row * D + d] * scale;
     } else {
       Q_shared[r][d] = scalar_t(0);
     }
@@ -762,9 +765,6 @@ __global__ void FlashAttentionForwardKernel_MatMul(
   // Number of cooperative loading iterations per thread
   constexpr int LOAD_ITERATIONS =
       (ELEMENTS_PER_TILE + FTHREADS - 1) / FTHREADS;
-
-  // Scale attention scores by 1/sqrt(D)
-  const float scale = rsqrtf((float)D);
 
   // Number of K/V tiles to attend to under causal attention
   const size_t causal_tile_limit =
@@ -843,9 +843,7 @@ __global__ void FlashAttentionForwardKernel_MatMul(
           valid = valid && (key_row <= query_row);
         }
 
-        if (valid) {
-          scores[i][j] *= scale;
-        } else {
+        if (!valid) {
           scores[i][j] = -INFINITY;
         }
       }
@@ -874,7 +872,7 @@ __global__ void FlashAttentionForwardKernel_MatMul(
       if (old_max == -INFINITY) {
         alpha = 0.0f;
       } else {
-        alpha = expf(old_max - new_max);
+        alpha = __expf(old_max - new_max);
       }
 
       // Sum unnormalized attention weights
@@ -884,7 +882,7 @@ __global__ void FlashAttentionForwardKernel_MatMul(
         if (scores[i][j] == -INFINITY) {
           p = 0.0f;
         } else {
-          p = expf(scores[i][j] - new_max);
+          p = __expf(scores[i][j] - new_max);
         }
         p_reg[i][j] = p;
         local_sum += p;
@@ -903,28 +901,36 @@ __global__ void FlashAttentionForwardKernel_MatMul(
       }
     }
 
-    // Compute P_tile @ V_tile with the unnormalized attention weights
+    // Iterate over the lanes that own the probabilities.
     for (int owner_lane = 0; owner_lane < LANES_PER_ROW; owner_lane++) {
+      // Absolute source lane within the 32-thread warp.
       const int source_lane = row_group * LANES_PER_ROW + owner_lane;
 
+      // Each owner lane holds COLS_PER_THREAD key columns.
       for (int j = 0; j < COLS_PER_THREAD; j++) {
+        // Key column corresponding to the owner and j.
         const int c = owner_lane * COLS_PER_THREAD + j;
 
+        // Broadcast the probabilities for all query rows.
+        float p_vals[ROWS_PER_THREAD];
+
         for (int i = 0; i < ROWS_PER_THREAD; i++) {
-          // Broadcast the attention weight from the lane that owns it
-          const float p = __shfl_sync(FULL_MASK, p_reg[i][j], source_lane);
-          const int q_local = warp_id * ROWS_PER_WARP + row_base + i;
-          const size_t query_row = q_start + q_local;
+          p_vals[i] = __shfl_sync( FULL_MASK, p_reg[i][j], source_lane);
+        }
 
-          if (q_local >= FBR || query_row >= N)
-            continue;
+        // Each lane accumulates its own output features.
+        for (int f = 0; f < FEATURES_PER_THREAD; f++) {
+          // Preserve the interleaved feature mapping.
+          const int feature = col_group + f * LANES_PER_ROW;
 
-          // Accumulate weighted V values for this thread's output features
-          for (int f = 0; f < FEATURES_PER_THREAD; f++) {
-            const int feature = col_group * FEATURES_PER_THREAD + f;
-            if (feature < D) {
-              acc[i][f] = fmaf(p, (float)V_shared[c][feature], acc[i][f]);
-            }
+          if (feature >= D) continue;
+
+          // Load a single V element.
+          const float v_val = (float)V_shared[c][feature];
+
+          // Reuse this V value across query rows.
+          for (int i = 0; i < ROWS_PER_THREAD; i++) {
+              acc[i][f] = fmaf(p_vals[i], v_val, acc[i][f]);
           }
         }
       }
@@ -942,15 +948,11 @@ __global__ void FlashAttentionForwardKernel_MatMul(
     }
 
     for (int f = 0; f < FEATURES_PER_THREAD; f++) {
-      const int feature = col_group * FEATURES_PER_THREAD + f;
+      const int feature = col_group + f * LANES_PER_ROW;
 
-      // Normalize only after all K/V tiles have been accumulated over
       if (feature < D) {
-        if (l[i] > 0.0f) {
-          out[base + query_row * D + feature] = (scalar_t)(acc[i][f] / l[i]);
-        } else {
-          out[base + query_row * D + feature] = scalar_t(0);
-        }
+        out[base + query_row * D + feature] =
+          (l[i] > 0.0f) ? (scalar_t)(acc[i][f] / l[i]) : scalar_t(0);
       }
     }
 
@@ -986,6 +988,30 @@ void FlashAttentionForward_MatMul(
     CudaArray* out, CudaArray* lse,
     uint32_t B, uint32_t H, uint32_t N, uint32_t D, bool causal,
     int br, int bc, int num_threads) {
+  
+  if (N <= 128) {
+    br = 16;
+    bc = 32;
+    num_threads = 128;
+  } else if (N <= 256) {
+    br = 32;
+    bc = 32;
+    num_threads = 256;
+  } else if (N <= 512) {
+    if (causal) {
+      br = 16;
+      bc = 32;
+      num_threads = 128;
+    } else {
+      br = 64;
+      bc = 32;
+      num_threads = 256;
+    }
+  } else {
+    br = 32;
+    bc = 32;
+    num_threads = 128;
+  }
 
   // Supported precompiled configurations.
   #define FORWARD_CASE(R, C, T) \
@@ -995,6 +1021,8 @@ void FlashAttentionForward_MatMul(
       return; \
     }
 
+  FORWARD_CASE(16, 16, 128)
+  FORWARD_CASE(32, 16, 128)
   FORWARD_CASE(16, 32, 128)
   FORWARD_CASE(32, 32, 128)
   FORWARD_CASE(32, 32, 256)
@@ -1063,8 +1091,8 @@ __global__ void FlashAttentionBackwardKernel_MatMul(
   const float scale = rsqrtf((float)D_CONST);
 
   // Load K and V tiles into shared memory
-  __shared__ scalar_t Kj[BC][D_CONST];
-  __shared__ scalar_t Vj[BC][D_CONST];
+  __shared__ scalar_t Kj[BC][D_CONST + 1];
+  __shared__ scalar_t Vj[BC][D_CONST + 1];
   
   // Each thread accumulates its assigned dK and dV tiles
   // Accumulators persist across all query tiles
@@ -1079,10 +1107,8 @@ __global__ void FlashAttentionBackwardKernel_MatMul(
       size_t kv_feature = f * WARP_SIZE + lane_id;
 
       if (kv_feature < D_CONST && kv_row < N) {
-        Kj[shared_row][kv_feature] =
-            k[base + kv_row * D_CONST + kv_feature];
-        Vj[shared_row][kv_feature] =
-            v[base + kv_row * D_CONST + kv_feature];
+        Kj[shared_row][kv_feature] = k[base + kv_row * D_CONST + kv_feature];
+        Vj[shared_row][kv_feature] = v[base + kv_row * D_CONST + kv_feature];
       } else if (kv_feature < D_CONST) {
         Kj[shared_row][kv_feature] = 0.0f;
         Vj[shared_row][kv_feature] = 0.0f;
@@ -1352,7 +1378,7 @@ void FlashAttentionBackward_MatMul(
     uint32_t B, uint32_t H, uint32_t N, uint32_t D,
     bool causal,
     int br, int bc, int tm, int tn,
-    int num_threads, bool use_fma) {
+    int num_threads, bool use_fma, bool auto_select) {
 
   if (D != D_CONST) {
     throw std::runtime_error("FA2 tiled backward requires D=64");
@@ -1365,8 +1391,20 @@ void FlashAttentionBackward_MatMul(
   InitDeltaMatrixKernel<<<delta_grid, delta_block>>>(
       dO.ptr, o.ptr, delta.ptr, B, H, N, D);
 
-  cudaMemset(dq->ptr, 0,
-             (size_t)B * H * N * D_CONST * sizeof(scalar_t));
+  cudaMemset(dq->ptr, 0, (size_t)B * H * N * D_CONST * sizeof(scalar_t));
+
+  if (auto_select) {
+    if (N == 128 && causal == false) { br=32; bc=16; tm=4; tn=2; num_threads=128; }
+    if (N == 128 && causal == true) { br=32; bc=16; tm=4; tn=2; num_threads=128; }
+    if (N == 256 && causal == false) { br=32; bc=16; tm=2; tn=2; num_threads=128; }
+    if (N == 256 && causal == true) { br=32; bc=16; tm=2; tn=2; num_threads=128; }
+    if (N == 512 && causal == false) { br=32; bc=16; tm=4; tn=4; num_threads=128; }
+    if (N == 512 && causal == true) { br=32; bc=16; tm=4; tn=2; num_threads=128; }
+    if (N == 1024 && causal == false) { br=16; bc=32; tm=4; tn=4; num_threads=128; }
+    if (N == 1024 && causal == true) { br=32; bc=16; tm=4; tn=4; num_threads=128; }
+    else { br=16; bc=32; tm=4; tn=4; num_threads=128; }
+  }
+
 
   #define LAUNCH(R, C, M, T, THREADS) \
     if (use_fma) { \
@@ -1381,27 +1419,39 @@ void FlashAttentionBackward_MatMul(
           B, H, N, D, causal); \
     }
 
-  if (br == 32 && bc == 32 && tm == 4 && tn == 4 && num_threads == 128) {
-    LAUNCH(32, 32, 4, 4, 128);
-  } else if (br == 16 && bc == 32 && tm == 4 && tn == 4 && num_threads == 128) {
-    LAUNCH(16, 32, 4, 4, 128);
-  } else if (br == 32 && bc == 32 && tm == 2 && tn == 4 && num_threads == 128) {
-    LAUNCH(32, 32, 2, 4, 128);
-  } else if (br == 32 && bc == 32 && tm == 4 && tn == 2 && num_threads == 128) {
-    LAUNCH(32, 32, 4, 2, 128);
-  } else if (br == 32 && bc == 32 && tm == 8 && tn == 4 && num_threads == 128) {
-    LAUNCH(32, 32, 8, 4, 128);
-  } else if (br == 32 && bc == 32 && tm == 4 && tn == 8 && num_threads == 128) {
-    LAUNCH(32, 32, 4, 8, 128);
-  } else if (br == 32 && bc == 32 && tm == 4 && tn == 4 && num_threads == 64) {
-    LAUNCH(32, 32, 4, 4, 64);
-  } else if (br == 32 && bc == 32 && tm == 4 && tn == 4 && num_threads == 256) {
-    LAUNCH(32, 32, 4, 4, 256);
-  } else {
-    throw std::runtime_error("Unsupported backward configuration");
+  #define CONFIG(R, C, M, T, THREADS) \
+  if (br == R && bc == C && tm == M && tn == T && num_threads == THREADS) { \
+    LAUNCH(R, C, M, T, THREADS); \
+    return; \
   }
 
+  // Small tiles
+  CONFIG(16, 16, 2, 2, 128)
+
+  // BR=16, BC=32: especially promising for large N
+  CONFIG(16, 32, 2, 2, 128)
+  CONFIG(16, 32, 4, 2, 128)
+  CONFIG(16, 32, 4, 4, 128)  // Your best fixed config
+  CONFIG(16, 32, 8, 4, 128)
+
+  // BR=32, BC=16: strong in previous sweep
+  CONFIG(32, 16, 2, 2, 128)
+  CONFIG(32, 16, 4, 2, 128)
+  CONFIG(32, 16, 4, 4, 128)
+
+  // Larger tiles
+  CONFIG(32, 32, 2, 4, 128)
+  CONFIG(32, 32, 4, 4, 128)
+
+  // Test different thread counts
+  CONFIG(16, 32, 4, 4, 64)
+  CONFIG(32, 16, 4, 4, 64)
+
+  #undef CONFIG
   #undef LAUNCH
+
+  throw std::runtime_error("Unsupported backward configuration");
+  
 }
 }  // namespace cuda
 }  // namespace needle
@@ -1493,10 +1543,11 @@ PYBIND11_MODULE(ndarray_backend_cuda, m) {
       py::arg("dq"), py::arg("dk"), py::arg("dv"),
       py::arg("B"), py::arg("H"), py::arg("N"), py::arg("D"),
       py::arg("causal"),
-      py::arg("br") = 32,
+      py::arg("br") = 16,
       py::arg("bc") = 32,
       py::arg("tm") = 4,
       py::arg("tn") = 4,
       py::arg("num_threads") = 128,
-      py::arg("use_fma") = false);
+      py::arg("use_fma") = false,
+      py::arg("auto_select") = true);
 }
