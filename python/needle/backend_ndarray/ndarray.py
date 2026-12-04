@@ -670,8 +670,7 @@ class NDArray:
 
         B, H, N, D = q.shape
 
-        #if N <= 0 or D <= 0 or D > 64:
-        if N <= 0 or D != 64:
+        if N <= 0:
             raise ValueError("Unsupported attention dimensions")
 
         q = q.compact()
@@ -702,7 +701,7 @@ class NDArray:
         q = self
         B, H, N, D = q.shape
 
-        if N <= 0 or D != 64:
+        if N <= 0:
             raise ValueError("Unsupported attention dimensions")
 
         expected = (B, H, N, D)
