@@ -33,15 +33,22 @@ import torch
 import torch.nn.functional as F
 from torch.nn.attention import SDPBackend, sdpa_kernel
 
+# Configure Needle backend
 os.environ.setdefault("NEEDLE_BACKEND", "nd")
+
+# Resolve project root from tests/test_script_name.py
 HERE = Path(__file__).resolve().parent
-CANDIDATE_ROOTS = [Path.cwd(), HERE, HERE.parent]
-ROOT = next((p for p in CANDIDATE_ROOTS if (p / "python" / "needle").is_dir()), None)
-if ROOT is None:
-    raise RuntimeError("Run from the Needle project root (e.g. cd ~/hw4_extra), "
-                       "or place this script in that directory.")
+ROOT = HERE.parent
+
+# Verify project structure
+if not (ROOT / "python" / "needle").is_dir():
+    raise RuntimeError(f"Needle package not found in {ROOT / 'python'}")
+
+# Add project directories to Python import path
 sys.path.insert(0, str(ROOT / "python"))
-from needle.backend_ndarray import ndarray_backend_cuda as dev  # noqa: E402
+sys.path.insert(0, str(ROOT / "apps"))
+
+from needle.backend_ndarray import ndarray_backend_cuda as dev
 
 SUPPORTED_D = (16, 32, 64, 128, 256)
 DEFAULT_NS = (1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65,
@@ -377,7 +384,7 @@ def main() -> int:
             if args.fail_fast:
                 break
 
-    outpath = Path(args.out)
+    outpath = ROOT / args.out
     outpath.parent.mkdir(parents=True, exist_ok=True)
     with outpath.open("w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
