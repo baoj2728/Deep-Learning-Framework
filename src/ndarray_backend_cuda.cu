@@ -642,6 +642,22 @@ constexpr int WARP_SIZE = 32;
 constexpr int DELTA_THREADS = 128;
 constexpr int DELTA_WARPS = DELTA_THREADS / WARP_SIZE;
 
+
+
+/**
+ * Computes the per-row dot product delta[b, h, i] = sum_d (O[b, h, i, d] * dO[b, h, i, d])
+ * required by the FlashAttention backward pass. Each warp reduces one query row using
+ * warp-shuffle reductions.
+ *
+ * Args:
+ *   dO: Upstream output gradient tensor of shape (B, H, N, D).
+ *   O: Forward attention output tensor of shape (B, H, N, D).
+ *   Dout: Output delta buffer of shape (B, H, N).
+ *   B: Batch size.
+ *   H: Number of attention heads.
+ *   N: Sequence length.
+ *   D: Head dimension.
+ */
 __global__ void InitDeltaMatrixKernel(const scalar_t* dO, const scalar_t* O, scalar_t* Dout,
                                       size_t B, size_t H, size_t N, size_t D) {
   const size_t batch_head = blockIdx.y;
@@ -668,6 +684,29 @@ __global__ void InitDeltaMatrixKernel(const scalar_t* dO, const scalar_t* O, sca
   }
 }
 
+
+
+/**
+ * Tiled FP32 FlashAttention forward CUDA kernel. Each thread block owns an FBR-row
+ * query tile in shared memory and streams K/V tiles of size FBC, computing QK^T,
+ * online softmax (via warp shuffles), and P@V in registers without materializing S or P
+ * in global memory.
+ *
+ * Template Args:
+ *   FBR: Query tile row size.
+ *   FBC: Key/value tile column size.
+ *   FTHREADS: Number of threads per block.
+ *   D_PAD: Padded head dimension (equal to D for supported powers of two).
+ *   PV_VEC4: Enables vectorized float4 loads/stores for P@V accumulation and output writeback.
+ *   LANES_PER_ROW: Number of warp lanes cooperating on each query row.
+ *
+ * Args:
+ *   q, k, v: Input query, key, and value tensors of shape (B, H, N, D).
+ *   out: Output attention tensor of shape (B, H, N, D).
+ *   lse: Output log-sum-exp tensor of shape (B, H, N) for backward recomputation.
+ *   B, H, N, D: Tensor dimensions (batch, heads, sequence length, head dim).
+ *   causal: If true, applies causal upper-triangular masking and skips fully masked tiles.
+ */
 template <int FBR, int FBC, int FTHREADS, int D_PAD, bool PV_VEC4 = false,
           int LANES_PER_ROW = 16>
 __global__ void FlashAttentionForwardKernel_MatMul(
@@ -687,10 +726,8 @@ __global__ void FlashAttentionForwardKernel_MatMul(
   static_assert(WARP_SIZE % LANES_PER_ROW == 0);
   static_assert(FBC % LANES_PER_ROW == 0);
   constexpr int LANES_PER_COL = WARP_SIZE / LANES_PER_ROW;
-  constexpr int ROWS_PER_THREAD =
-      (ROWS_PER_WARP + LANES_PER_COL - 1) / LANES_PER_COL;
-  constexpr int COLS_PER_THREAD =
-      (FBC + LANES_PER_ROW - 1) / LANES_PER_ROW;
+  constexpr int ROWS_PER_THREAD = (ROWS_PER_WARP + LANES_PER_COL - 1) / LANES_PER_COL;
+  constexpr int COLS_PER_THREAD = (FBC + LANES_PER_ROW - 1) / LANES_PER_ROW;
   
   // Number of output feature columns assigned to each thread
   constexpr int FEATURES_PER_THREAD =
@@ -1051,6 +1088,18 @@ __global__ void FlashAttentionForwardKernel_MatMul(
 }
 
 
+
+/**
+ * Configures dynamic shared memory (opting into >48 KiB when required) and launches
+ * FlashAttentionForwardKernel_MatMul with grid ((N + FBR - 1) / FBR, B * H).
+ *
+ * Args:
+ *   q, k, v: Input query, key, and value CudaArrays of shape (B, H, N, D).
+ *   out: Output attention CudaArray of shape (B, H, N, D).
+ *   lse: Output log-sum-exp CudaArray of shape (B, H, N).
+ *   B, H, N, D: Tensor dimensions.
+ *   causal: Whether to apply causal attention masking.
+ */
 template <int FBR, int FBC, int FTHREADS, int D_PAD, bool PV_VEC4 = false,
           int LANES_PER_ROW = 16>
 void LaunchFlashAttentionForward(
@@ -1080,6 +1129,21 @@ void LaunchFlashAttentionForward(
       B, H, N, D, causal);
 }
 
+
+/**
+ * Host entry point for FlashAttention forward pass. Validates dimensions and dispatches
+ * to the tuned kernel specialization based on head dimension D, sequence length N,
+ * and causal mode.
+ *
+ * Args:
+ *   q, k, v: Input query, key, and value CudaArrays of shape (B, H, N, D).
+ *   out: Output attention CudaArray of shape (B, H, N, D).
+ *   lse: Output log-sum-exp CudaArray of shape (B, H, N).
+ *   B, H, N, D: Tensor dimensions (D must be 16, 32, 64, 128, or 256).
+ *   causal: Whether to apply causal attention masking.
+ *   br, bc, num_threads: Optional tile and thread-count overrides for D=128/256.
+ *   pv_vec4: Unused legacy flag (vectorized P@V is enabled by default for D >= 64).
+ */
 void FlashAttentionForward_MatMul(
     const CudaArray& q, const CudaArray& k, const CudaArray& v,
     CudaArray* out, CudaArray* lse,
@@ -1176,6 +1240,27 @@ void FlashAttentionForward_MatMul(
   }
 }
 
+
+/**
+ * Tiled FP32 FlashAttention backward CUDA kernel for small-to-medium head dimensions.
+ * Each block owns a BC-row K/V tile in shared memory and iterates over BR-row Q/dO tiles,
+ * recomputing P and dS on-chip, accumulating dK/dV in registers, and accumulating dQ
+ * across blocks with atomicAdd.
+ *
+ * Template Args:
+ *   BR, BC: Query and key/value tile sizes.
+ *   TM, TN: Per-thread register tile dimensions.
+ *   NUM_THREADS: Number of threads per block.
+ *   USE_FMA: If true, uses fused multiply-add (fmaf) instructions.
+ *   D_PAD: Padded head dimension.
+ *
+ * Args:
+ *   q, k, v, o, lse, dO: Forward inputs/outputs and upstream gradient.
+ *   dq, dk, dv: Output gradient tensors of shape (B, H, N, D) (dq must be zero-initialized).
+ *   delta: Precomputed rowsum(dO * O) buffer of shape (B, H, N).
+ *   B, H, N, D: Tensor dimensions.
+ *   causal: Whether causal attention masking is enabled.
+ */
 template <int BR, int BC, int TM, int TN, int NUM_THREADS, bool USE_FMA, int D_PAD>
 __global__ void FlashAttentionBackwardKernel_MatMul(
     const scalar_t* q, const scalar_t* k, const scalar_t* v,
@@ -1495,8 +1580,17 @@ __global__ void FlashAttentionBackwardKernel_MatMul(
 
 
 
-
-// Cached workspace for backward delta buffer to avoid cudaMalloc/cudaFree per call.
+/**
+ * Returns a cached GPU workspace buffer for the backward delta vector, growing the
+ * allocation only when required_elems exceeds the current capacity to avoid per-call
+ * cudaMalloc/cudaFree overhead.
+ *
+ * Args:
+ *   required_elems: Minimum number of scalar_t elements needed (B * H * N).
+ *
+ * Returns:
+ *   Device pointer to a buffer of at least required_elems scalar_t values.
+ */
 static scalar_t* GetDeltaWorkspace(size_t required_elems) {
   static scalar_t* ptr = nullptr;
   static size_t capacity = 0;
@@ -1512,9 +1606,26 @@ static scalar_t* GetDeltaWorkspace(size_t required_elems) {
   return ptr;
 }
 
-// D-tiled FlashAttention backward kernel for large head dimensions (D=128, 256).
-// Streams the feature dimension in chunks of BD=32 to keep SMEM compact while
-// enabling large BR/BC tiles and 100% thread utilization.
+/**
+ * Head-dimension-tiled (D-tiled) FP32 FlashAttention backward CUDA kernel for larger head
+ * dimensions (D = 64, 128, 256). Streams the feature dimension in BD-sized chunks using
+ * float4 loads in Pass 1 (S and dP) and reverses the chunk order in Pass 2 (dK, dV, dQ)
+ * to reuse the final Pass-1 chunk directly from shared memory.
+ *
+ * Template Args:
+ *   BR, BC: Query and key/value tile sizes.
+ *   BD: Feature-dimension streaming chunk width.
+ *   TM, TN: Per-thread register tile dimensions.
+ *   NUM_THREADS: Number of threads per block.
+ *   D_PAD: Padded head dimension.
+ *
+ * Args:
+ *   q, k, v, o, lse, dO: Forward inputs/outputs and upstream gradient.
+ *   dq, dk, dv: Output gradient tensors of shape (B, H, N, D) (dq must be zero-initialized).
+ *   delta: Precomputed rowsum(dO * O) buffer of shape (B, H, N).
+ *   B, H, N, D: Tensor dimensions.
+ *   causal: Whether causal attention masking is enabled.
+ */
 template <int BR, int BC, int BD, int TM, int TN, int NUM_THREADS, int D_PAD>
 __global__ void FlashAttentionBackwardKernel_DTiled(
     const scalar_t* q, const scalar_t* k, const scalar_t* v,
@@ -1845,6 +1956,17 @@ __global__ void FlashAttentionBackwardKernel_DTiled(
   }
 }
 
+
+/**
+ * Launches FlashAttentionBackwardKernel_DTiled with grid ((N + BC - 1) / BC, B * H).
+ *
+ * Args:
+ *   q, k, v, o, lse, dO: Forward inputs/outputs and upstream gradient CudaArrays.
+ *   dq, dk, dv: Output gradient CudaArrays of shape (B, H, N, D).
+ *   delta_ptr: Device pointer to precomputed delta buffer of shape (B, H, N).
+ *   B, H, N, D: Tensor dimensions.
+ *   causal: Whether causal attention masking is enabled.
+ */
 template <int BR, int BC, int BD, int TM, int TN, int THREADS, int D_PAD>
 void LaunchFlashAttentionBackward_DTiled(
     const CudaArray& q, const CudaArray& k, const CudaArray& v,
@@ -1861,6 +1983,17 @@ void LaunchFlashAttentionBackward_DTiled(
       delta_ptr, B, H, N, D, causal);
 }
 
+
+/**
+ * Launches FlashAttentionBackwardKernel_MatMul with grid ((N + BC - 1) / BC, B * H).
+ *
+ * Args:
+ *   q, k, v, o, lse, dO: Forward inputs/outputs and upstream gradient CudaArrays.
+ *   dq, dk, dv: Output gradient CudaArrays of shape (B, H, N, D).
+ *   delta_ptr: Device pointer to precomputed delta buffer of shape (B, H, N).
+ *   B, H, N, D: Tensor dimensions.
+ *   causal: Whether causal attention masking is enabled.
+ */
 template <int BR, int BC, int TM, int TN, int THREADS, bool USE_FMA, int D_PAD>
 void LaunchFlashAttentionBackward_MatMul(
     const CudaArray& q, const CudaArray& k, const CudaArray& v,
@@ -1878,6 +2011,21 @@ void LaunchFlashAttentionBackward_MatMul(
       delta_ptr, B, H, N, D, causal);
 }
 
+
+/**
+ * Host entry point for FlashAttention backward pass. Validates dimensions, computes
+ * the per-row delta vector via InitDeltaMatrixKernel, zero-initializes dq, and
+ * dispatches to either the D-tiled or standard backward kernel based on (D, N, causal).
+ *
+ * Args:
+ *   q, k, v, o, lse, dO: Forward inputs/outputs and upstream gradient CudaArrays.
+ *   dq, dk, dv: Output gradient CudaArrays of shape (B, H, N, D).
+ *   B, H, N, D: Tensor dimensions (D must be 16, 32, 64, 128, or 256).
+ *   causal: Whether causal attention masking is enabled.
+ *   br, bc, tm, tn, num_threads: Explicit tile and thread-count parameters when auto_select is false.
+ *   use_fma: If true, enables fused multiply-add instructions in the standard backward kernel.
+ *   auto_select: If true, automatically selects the tuned kernel and tile configuration.
+ */
 void FlashAttentionBackward_MatMul(
     const CudaArray& q, const CudaArray& k, const CudaArray& v,
     const CudaArray& o, const CudaArray& lse, const CudaArray& dO,
